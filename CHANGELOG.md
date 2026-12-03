@@ -4,6 +4,10 @@ Todos los cambios relevantes de `@golfo/lint` se documentan en este archivo, seg
 
 ## [Unreleased]
 
+### Fixed
+
+- `golfo-lint unused` ya no reporta como import sin resolver el archivo de un script de `package.json` (`bun scripts/deploy.ts`) que el código de una subcarpeta lanza con argumentos, como un test que corre `spawnSync("bun", ["run", "deploy:staging", "--dry-run"])`: knip resolvía la ruta desde la carpeta del test, pero el gestor de paquetes corre los scripts desde la del `package.json`.
+
 ## [0.4.0] - 2026-12-03
 
 ### Fixed

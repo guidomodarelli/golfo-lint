@@ -4,7 +4,6 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { listModuleFiles } from "./project-files.js";
 
 /**
  * Subcommands of the `bun` CLI (from `bun --help`, Bun 1.4) that knip 6 leaves out of its list of Bun commands:
@@ -81,12 +80,12 @@ function readWorkflowFiles(projectDirectory) {
  * script and never reports it, and it hints to remove an ignored binary nothing reports.
  * @param {string} projectDirectory - Folder of the project.
  * @param {Record<string, string>} scripts - Scripts of the project's `package.json`.
+ * @param {string[]} codeSources - Sources of the project's modules.
  * @returns {string[]} Subcommands for knip's `ignoreBinaries`.
  */
-export function listUsedBunSubcommandsUnknownToKnip(projectDirectory, scripts) {
+export function listUsedBunSubcommandsUnknownToKnip(projectDirectory, scripts, codeSources) {
   const candidates = BUN_SUBCOMMANDS_UNKNOWN_TO_KNIP.filter((subcommand) => !Object.hasOwn(scripts, subcommand));
   const commandSources = [...Object.values(scripts), ...readWorkflowFiles(projectDirectory)];
-  const codeSources = listModuleFiles(projectDirectory).map((filePath) => readFileSync(filePath, "utf8"));
   return candidates.filter(
     (subcommand) =>
       commandSources.some((source) => bunCommandPattern(subcommand).test(source)) ||

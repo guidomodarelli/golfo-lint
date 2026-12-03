@@ -245,6 +245,20 @@ describe("golfo-lint unused", () => {
     });
     assert.notEqual((await runSilently("unused", project)).exitCode, EXIT_CODE_SUCCESS);
   });
+
+  it("no reporta como import sin resolver el archivo de un script que un test de una subcarpeta lanza", async () => {
+    const project = createProjectWithFiles({
+      "package.json": JSON.stringify({
+        name: "app",
+        type: "module",
+        scripts: { deploy: "bun scripts/deploy.ts", "deploy:staging": "bun run deploy staging" },
+      }),
+      "scripts/deploy.ts": "export const target = process.argv[2];\n",
+      "scripts/deploy.test.ts":
+        'import { spawnSync } from "node:child_process";\nspawnSync("bun", ["run", "deploy:staging", "--dry-run"]);\n',
+    });
+    assert.equal((await runSilently("unused", project)).exitCode, EXIT_CODE_SUCCESS);
+  });
 });
 
 describe("golfo-lint styles", () => {

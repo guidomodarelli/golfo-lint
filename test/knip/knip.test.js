@@ -236,6 +236,56 @@ describe("createKnipConfig", () => {
     });
   });
 
+  it("acepta el archivo de un script que el código de una subcarpeta lanza, que knip resuelve desde esa carpeta", () => {
+    const manifest = JSON.stringify({
+      scripts: {
+        deploy: "bun scripts/deploy-cloudflare.ts",
+        "deploy:staging": "bun run deploy staging",
+        seed: "bun --env-file=.env scripts/seed.ts",
+      },
+    });
+    const files = {
+      "package.json": manifest,
+      "scripts/deploy-cloudflare.ts": EMPTY_MODULE,
+      "scripts/seed.ts": EMPTY_MODULE,
+      "scripts/deploy-cloudflare.test.ts":
+        'import { spawnSync } from "node:child_process";\nspawnSync("bun", ["run", "deploy:staging", "--dry-run"]);\n',
+      "tests/seed.test.ts": 'import { execSync } from "node:child_process";\nexecSync("pnpm seed --force");\n',
+    };
+    withProject(files, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({ ignoreUnresolved: ["legacy/x.ts"] }, { projectDirectory }).ignoreUnresolved, [
+        "scripts/deploy-cloudflare.ts",
+        "scripts/seed.ts",
+        "legacy/x.ts",
+      ]);
+    });
+  });
+
+  it("no ignora archivos que knip no reporta: lanzados desde la raíz, sin argumentos, con node o que no existen", () => {
+    const manifest = JSON.stringify({
+      scripts: { deploy: "bun scripts/deploy.ts", seed: "node scripts/seed.mjs", gone: "bun scripts/gone.ts" },
+    });
+    const rootLauncher = 'import { spawnSync } from "node:child_process";\nspawnSync("bun", ["run", "deploy", "--dry-run"]);\n';
+    const nestedLauncher = [
+      'import { spawnSync } from "node:child_process";',
+      'spawnSync("bun", ["run", "deploy"]);',
+      'spawnSync("npm", ["run", "deploy", "--dry-run"]);',
+      'spawnSync("bun", ["run", "seed", "--dry-run"]);',
+      'spawnSync("bun", ["run", "gone", "--dry-run"]);',
+      "",
+    ].join("\n");
+    const files = {
+      "package.json": manifest,
+      "scripts/deploy.ts": EMPTY_MODULE,
+      "scripts/seed.mjs": EMPTY_MODULE,
+      "launch.ts": rootLauncher,
+      "tests/launch.test.ts": nestedLauncher,
+    };
+    withProject(files, (projectDirectory) => {
+      assert.equal(createKnipConfig({}, { projectDirectory }).ignoreUnresolved, undefined);
+    });
+  });
+
   it("suma los tipos de issue que el proyecto ignora en la misma carpeta de componentes de shadcn", () => {
     const shadcnConfig = JSON.stringify({ aliases: { ui: "@/components/ui" } });
     withProject(
