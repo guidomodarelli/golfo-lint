@@ -3,6 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { listUsedBunSubcommandsUnknownToKnip } from "./bun-subcommands.js";
+import { listChildProcessCommands } from "./child-process-calls.js";
+import { listScriptFilesUnresolvedFromCode } from "./code-launched-scripts.js";
 import { listModuleFiles, MODULE_EXTENSIONS } from "./project-files.js";
 import { findShadcnComponentsFolder } from "./shadcn-components.js";
 
@@ -13,6 +15,7 @@ import { findShadcnComponentsFolder } from "./shadcn-components.js";
  * @property {string[]} [ignore] - Files to leave out of the report.
  * @property {string[]} [ignoreDependencies] - Dependencies to leave out of the report.
  * @property {string[]} [ignoreBinaries] - Executables to leave out of the report.
+ * @property {string[]} [ignoreUnresolved] - Unresolved imports to leave out of the report.
  * @property {string[]} [entry] - Entry files, when knip's plugins do not find them.
  * @property {string[]} [project] - Files that make up the project.
  * @property {Record<string, string[]>} [ignoreIssues] - Issue types to leave out of the report, by file glob.
@@ -267,10 +270,11 @@ function buildIgnoreIssues(projectDirectory, projectIgnoreIssues) {
  * Builds a knip config from the shared defaults, to export from `knip.config.js`. It adds as entries the `@golfo/rp`
  * config, the files other tools load (`TOOL_ENTRY_FILES`) and every Playwright config; in a Next.js project, it
  * accepts `server-only` and `client-only` without declaring them; in a Cloudflare Workers project, the runtime modules
- * (`cloudflare:workers`); it accepts the Bun subcommands knip does not know (`bun lint`, `bun fmt`) and the unused
- * parts of the components the shadcn CLI copies.
+ * (`cloudflare:workers`); it accepts the Bun subcommands knip does not know (`bun lint`, `bun fmt`), the unused
+ * parts of the components the shadcn CLI copies and the files of the scripts that code in a subfolder launches, which
+ * knip resolves from that subfolder.
  * @param {KnipConfig & Record<string, unknown>} [overrides] - Project values that replace the defaults; `entry`,
- * `ignoreDependencies`, `ignoreBinaries` and `ignoreIssues` add to the defaults instead.
+ * `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolved` and `ignoreIssues` add to the defaults instead.
  * @param {{ projectDirectory?: string }} [options] - Folder of the project (default: the current one).
  * @returns {KnipConfig & Record<string, unknown>} knip config.
  */
@@ -282,9 +286,22 @@ export function createKnipConfig(overrides = {}, options = {}) {
     ...listImportedRuntimePackages(projectDirectory, declaredPackages),
     ...(overrides.ignoreDependencies ?? []),
   ];
+  const scripts = readScripts(manifest);
+  const modules = listModuleFiles(projectDirectory).map((filePath) => ({
+    filePath,
+    commands: listChildProcessCommands(filePath, readFileSync(filePath, "utf8")),
+  }));
   const ignoreBinaries = [
-    ...listUsedBunSubcommandsUnknownToKnip(projectDirectory, readScripts(manifest)),
+    ...listUsedBunSubcommandsUnknownToKnip(
+      projectDirectory,
+      scripts,
+      modules.flatMap((module) => module.commands),
+    ),
     ...(overrides.ignoreBinaries ?? []),
+  ];
+  const ignoreUnresolved = [
+    ...listScriptFilesUnresolvedFromCode(projectDirectory, scripts, modules),
+    ...(overrides.ignoreUnresolved ?? []),
   ];
   const ignoreIssues = buildIgnoreIssues(projectDirectory, overrides.ignoreIssues);
   const entry = listEntryFiles(projectDirectory, overrides.entry ?? [], declaredPackages);
@@ -296,6 +313,7 @@ export function createKnipConfig(overrides = {}, options = {}) {
     ...(entry === undefined ? {} : { entry }),
     ...(ignoreDependencies.length > 0 ? { ignoreDependencies } : {}),
     ...(ignoreBinaries.length > 0 ? { ignoreBinaries } : {}),
+    ...(ignoreUnresolved.length > 0 ? { ignoreUnresolved } : {}),
     ...(ignoreIssues === undefined ? {} : { ignoreIssues }),
   };
 }

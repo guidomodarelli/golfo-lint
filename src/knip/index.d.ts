@@ -4,6 +4,7 @@ export interface KnipConfig {
   ignore?: string[];
   ignoreDependencies?: string[];
   ignoreBinaries?: string[];
+  ignoreUnresolved?: string[];
   entry?: string[];
   project?: string[];
   ignoreIssues?: Record<string, string[]>;
