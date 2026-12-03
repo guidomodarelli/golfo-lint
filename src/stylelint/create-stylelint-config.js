@@ -2,6 +2,7 @@
  * @module stylelint/create-stylelint-config Builds the shared Stylelint config for CSS and SCSS: rules that catch
  * invalid or dead declarations and specificity problems, never formatting or ordering rules.
  */
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { IGNORED_PATH_GLOBS } from "../shared/thresholds.js";
 
@@ -44,10 +45,29 @@ const MAX_COMPOUND_SELECTORS = 4;
  */
 export const BEM_CLASS_PATTERN = String.raw`^[A-Z][A-Za-z0-9]*(__[a-z][A-Za-z0-9]*)?(--[a-z][a-z0-9-]*)?$`;
 
+/** Characters with a meaning in a glob, which a folder name may contain (`Proyecto (copia)`). */
+const GLOB_SPECIAL_CHARACTERS = /[()[\]{}*?!+@]/gu;
+
+/**
+ * Anchors a glob to a folder, so Stylelint does not resolve it from the folder of the config file. The folder is
+ * written with `/` separators and its glob characters wrapped in a class (`[(]`): Stylelint turns `\` into `/`, so
+ * a backslash cannot escape them.
+ * @param {string} folder - Absolute folder.
+ * @param {string} glob - Glob relative to the folder.
+ * @returns {string} Absolute glob.
+ */
+function anchorGlob(folder, glob) {
+  const escapedFolder = folder.replaceAll("\\", "/").replaceAll(GLOB_SPECIAL_CHARACTERS, (character) => `[${character}]`);
+  return path.posix.join(escapedFolder, glob);
+}
+
 /**
  * @typedef {object} StylelintConfigOptions
  * @property {boolean} [bem] - Whether class names must follow {@link BEM_CLASS_PATTERN} (default `false`).
  * @property {string[]} [ignoreFiles] - Extra globs to skip, besides dependencies and build output.
+ * @property {string} [projectDirectory] - Folder the globs of `ignoreFiles` are relative to. Stylelint resolves them
+ * from the folder of the config file by default, which is the project's root when the project exports this config,
+ * but not when `golfo-lint styles` loads the shared config from inside `node_modules`.
  */
 
 /**
@@ -58,11 +78,15 @@ export const BEM_CLASS_PATTERN = String.raw`^[A-Z][A-Za-z0-9]*(__[a-z][A-Za-z0-9
  * @returns {import("stylelint").Config} Config to export from `stylelint.config.js`.
  */
 export function createStylelintConfig(options = {}) {
-  const { bem = false, ignoreFiles = [] } = options;
+  const { bem = false, ignoreFiles = [], projectDirectory } = options;
+  const ignoredGlobs = [...IGNORED_PATH_GLOBS, ...ignoreFiles];
   return {
     extends: [RECOMMENDED_SCSS_CONFIG],
     ignoreDisables: true,
-    ignoreFiles: [...IGNORED_PATH_GLOBS, ...ignoreFiles],
+    ignoreFiles:
+      projectDirectory === undefined
+        ? ignoredGlobs
+        : ignoredGlobs.map((glob) => anchorGlob(projectDirectory, glob)),
     rules: {
       "max-nesting-depth": [MAX_STYLE_NESTING_DEPTH, { ignore: ["pseudo-classes"], ignoreAtRules: ["media", "supports"] }],
       "scss/at-rule-no-unknown": [true, { ignoreAtRules: TAILWIND_AT_RULES }],
