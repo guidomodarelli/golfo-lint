@@ -213,6 +213,29 @@ describe("createKnipConfig", () => {
     );
   });
 
+  it("elige el patrón de paths que elige TypeScript: el exacto y, si no, el de prefijo más largo", () => {
+    const shadcnConfig = JSON.stringify({ aliases: { ui: "@/components/ui" } });
+    const files = {
+      "package.json": "{}",
+      "components.json": shadcnConfig,
+      "src/components/ui/legacy.tsx": EMPTY_MODULE,
+      "ui-kit/button.tsx": EMPTY_MODULE,
+      "packages/components/ui/card.tsx": EMPTY_MODULE,
+    };
+    const exactTsconfig = JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"], "@/components/ui": ["./ui-kit"] } } });
+    withProject({ ...files, "tsconfig.json": exactTsconfig }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, { "ui-kit/**": ["exports", "types"] });
+    });
+    const prefixTsconfig = JSON.stringify({
+      compilerOptions: { paths: { "@/*": ["./src/*"], "@/components/*": ["./packages/components/*"] } },
+    });
+    withProject({ ...files, "tsconfig.json": prefixTsconfig }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, {
+        "packages/components/ui/**": ["exports", "types"],
+      });
+    });
+  });
+
   it("suma los tipos de issue que el proyecto ignora en la misma carpeta de componentes de shadcn", () => {
     const shadcnConfig = JSON.stringify({ aliases: { ui: "@/components/ui" } });
     withProject(

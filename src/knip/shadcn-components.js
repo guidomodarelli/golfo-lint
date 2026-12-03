@@ -75,23 +75,49 @@ function readPathAliases(projectDirectory) {
 }
 
 /**
- * Resolves an import alias to the folders its `paths` patterns point to, as TypeScript does: an exact pattern, or a
- * pattern ending in `*` whose prefix starts the alias.
+ * Matches an alias against a `paths` pattern with one `*`.
+ * @param {string} alias - Alias, such as `@/components/ui`.
+ * @param {string} pattern - Pattern, such as `@/*`.
+ * @returns {{ prefixLength: number, captured: string } | undefined} Length of the pattern's prefix and the text the
+ * `*` captures, or `undefined` when the pattern has no `*` or does not match.
+ */
+function matchWildcardPattern(alias, pattern) {
+  const wildcardIndex = pattern.indexOf(PATHS_WILDCARD);
+  if (wildcardIndex === -1) {
+    return undefined;
+  }
+  const prefix = pattern.slice(0, wildcardIndex);
+  const suffix = pattern.slice(wildcardIndex + PATHS_WILDCARD.length);
+  const matches =
+    alias.length >= prefix.length + suffix.length && alias.startsWith(prefix) && alias.endsWith(suffix);
+  return matches ? { prefixLength: prefix.length, captured: alias.slice(prefix.length, alias.length - suffix.length) } : undefined;
+}
+
+/**
+ * Resolves an import alias to the folders of the one `paths` pattern TypeScript picks for it: the exact pattern if
+ * there is one, else the `*` pattern with the longest prefix. Only that pattern's targets are candidates, in order.
  * @param {string} alias - Alias, such as `@/components/ui`.
  * @param {{ paths: Record<string, string[]>, baseDirectory: string }} aliases - The project's `paths`.
- * @returns {string[]} Absolute candidate folders, in the order of the targets.
+ * @returns {string[]} Absolute candidate folders, in the order of the winning pattern's targets.
  */
 function resolveAlias(alias, aliases) {
-  return Object.entries(aliases.paths).flatMap(([pattern, targets]) => {
-    if (pattern === alias) {
-      return targets.map((target) => path.resolve(aliases.baseDirectory, target));
+  const exactTargets = aliases.paths[alias];
+  if (exactTargets !== undefined) {
+    return exactTargets.map((target) => path.resolve(aliases.baseDirectory, target));
+  }
+  /** @type {{ prefixLength: number, captured: string, targets: string[] } | undefined} */
+  let winner;
+  for (const [pattern, targets] of Object.entries(aliases.paths)) {
+    const match = matchWildcardPattern(alias, pattern);
+    if (match !== undefined && (winner === undefined || match.prefixLength > winner.prefixLength)) {
+      winner = { ...match, targets };
     }
-    if (!pattern.endsWith(PATHS_WILDCARD) || !alias.startsWith(pattern.slice(0, -PATHS_WILDCARD.length))) {
-      return [];
-    }
-    const rest = alias.slice(pattern.length - PATHS_WILDCARD.length);
-    return targets.map((target) => path.resolve(aliases.baseDirectory, target.replace(PATHS_WILDCARD, rest)));
-  });
+  }
+  if (winner === undefined) {
+    return [];
+  }
+  const { captured, targets } = winner;
+  return targets.map((target) => path.resolve(aliases.baseDirectory, target.replace(PATHS_WILDCARD, captured)));
 }
 
 /**
