@@ -12,7 +12,7 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 /** Package managers whose `run` subcommand runs a `package.json` script. */
-const PACKAGE_MANAGERS = ["bun", "npm", "pnpm", "yarn"];
+const PACKAGE_MANAGERS = new Set(["bun", "npm", "pnpm", "yarn"]);
 
 /** Package managers that also run a script without `run` (`bun deploy`, `pnpm deploy`, `yarn deploy`). */
 const PACKAGE_MANAGERS_WITHOUT_RUN = new Set(["bun", "pnpm", "yarn"]);
@@ -36,25 +36,6 @@ const WORD_SEPARATOR_PATTERN = /\s+/u;
 /** Quotes around a word of a command. */
 const SURROUNDING_QUOTES_PATTERN = /^["']|["']$/gu;
 
-/** Quotes a string literal may use in JavaScript, and any other character. */
-const QUOTE = "[\"'`]";
-const NOT_QUOTE = "[^\"'`]";
-
-/** A package manager launched from code with its arguments in an array, as `spawnSync("bun", ["run", ...])`. */
-const SPAWN_CALL_PATTERN = new RegExp(
-  String.raw`${QUOTE}(${PACKAGE_MANAGERS.join("|")})${QUOTE}\s*,\s*\[([^\]]*)\]`,
-  "gu",
-);
-
-/** A string literal inside an argument array. */
-const STRING_LITERAL_PATTERN = new RegExp(`${QUOTE}(${NOT_QUOTE}*)${QUOTE}`, "gu");
-
-/** A whole command launched from code as one string, as `execSync("bun run deploy --dry-run")`. */
-const COMMAND_STRING_PATTERN = new RegExp(
-  String.raw`(?:exec|execSync)\s*\(\s*${QUOTE}((?:${PACKAGE_MANAGERS.join("|")})\s${NOT_QUOTE}+)${QUOTE}`,
-  "gu",
-);
-
 /**
  * @typedef {object} ScriptRun
  * @property {string} scriptName - Script of `package.json` the command runs.
@@ -69,7 +50,7 @@ const COMMAND_STRING_PATTERN = new RegExp(
  */
 function readScriptRun(words, scripts) {
   const [packageManager, first, second] = words;
-  if (packageManager === undefined || !PACKAGE_MANAGERS.includes(packageManager)) {
+  if (packageManager === undefined || !PACKAGE_MANAGERS.has(packageManager)) {
     return undefined;
   }
   const usesRun = first === RUN_SUBCOMMAND;
@@ -80,6 +61,8 @@ function readScriptRun(words, scripts) {
   if (!usesRun && !PACKAGE_MANAGERS_WITHOUT_RUN.has(packageManager)) {
     return undefined;
   }
+  // Searched by value, as knip's `argsAfter` does: for a script called `run`, `bun run run` finds the subcommand and
+  // knip forwards `run` as an argument, so it expands the script and reports its file.
   const afterScript = words.slice(words.indexOf(scriptName) + 1);
   const forwardedArguments =
     packageManager === NPM
@@ -136,35 +119,21 @@ function listExpandedScriptFiles(scriptRun, scripts, projectDirectory, expanded 
 }
 
 /**
- * Lists the script runs a module launches from its code.
- * @param {string} source - Module source.
- * @param {Record<string, string>} scripts - Scripts of `package.json`.
- * @returns {ScriptRun[]} Script runs.
- */
-function listLaunchedScriptRuns(source, scripts) {
-  const fromArguments = [...source.matchAll(SPAWN_CALL_PATTERN)].map(([, packageManager, argumentList]) => [
-    packageManager,
-    ...[...argumentList.matchAll(STRING_LITERAL_PATTERN)].map(([, argument]) => argument),
-  ]);
-  const fromCommands = [...source.matchAll(COMMAND_STRING_PATTERN)].map(([, command]) => splitWords(command));
-  return [...fromArguments, ...fromCommands]
-    .map((words) => readScriptRun(words, scripts))
-    .filter((scriptRun) => scriptRun !== undefined);
-}
-
-/**
  * Lists the script files knip reports as unresolved because a module in a subfolder launches their script with
  * arguments: those the script names relative to the project, which do not exist relative to the module's folder.
  * @param {string} projectDirectory - Folder of `package.json`.
  * @param {Record<string, string>} scripts - Scripts of `package.json`.
- * @param {{ filePath: string, source: string }[]} modules - The project's modules and their sources.
+ * @param {{ filePath: string, commands: string[][] }[]} modules - The project's modules and the commands each one
+ * launches through `node:child_process`.
  * @returns {string[]} Paths for knip's `ignoreUnresolved`, as the scripts write them.
  */
 export function listScriptFilesUnresolvedFromCode(projectDirectory, scripts, modules) {
   const unresolved = new Set(
-    modules.flatMap(({ filePath, source }) => {
+    modules.flatMap(({ filePath, commands }) => {
       const moduleFolder = path.dirname(filePath);
-      return listLaunchedScriptRuns(source, scripts)
+      return commands
+        .map((words) => readScriptRun(words, scripts))
+        .filter((scriptRun) => scriptRun !== undefined)
         .flatMap((scriptRun) => listExpandedScriptFiles(scriptRun, scripts, projectDirectory))
         .filter((scriptFile) => !existsSync(path.join(moduleFolder, scriptFile)));
     }),

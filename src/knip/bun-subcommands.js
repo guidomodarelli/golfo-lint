@@ -23,8 +23,8 @@ const WORKFLOW_FILE_PATTERN = /\.ya?ml$/u;
 /** Names of the file that defines a composite action. */
 const ACTION_FILE_NAMES = new Set(["action.yml", "action.yaml"]);
 
-/** Quotes a string literal may use in JavaScript. */
-const QUOTE = "[\"'`]";
+/** Executable of Bun. */
+const BUN = "bun";
 
 /**
  * Builds the pattern of a `bun <subcommand>` command: `bun` as a word, then the subcommand and a word boundary that is
@@ -35,16 +35,6 @@ const QUOTE = "[\"'`]";
  */
 function bunCommandPattern(subcommand) {
   return new RegExp(String.raw`(?:^|[\s;&|("'])bun\s+${subcommand}(?=$|[\s;&|)"'])`, "mu");
-}
-
-/**
- * Builds the pattern of code that passes the subcommand to `bun` as an argument, as `spawnSync("bun", ["lint"])` or
- * `Bun.spawn(["bun", "lint"])`, which knip also reads.
- * @param {string} subcommand - Bun subcommand.
- * @returns {RegExp} Pattern.
- */
-function bunSpawnPattern(subcommand) {
-  return new RegExp(String.raw`${QUOTE}bun${QUOTE}\s*,\s*\[?\s*${QUOTE}${subcommand}${QUOTE}`, "u");
 }
 
 /**
@@ -80,15 +70,16 @@ function readWorkflowFiles(projectDirectory) {
  * script and never reports it, and it hints to remove an ignored binary nothing reports.
  * @param {string} projectDirectory - Folder of the project.
  * @param {Record<string, string>} scripts - Scripts of the project's `package.json`.
- * @param {string[]} codeSources - Sources of the project's modules.
+ * @param {string[][]} codeCommands - Commands the project's modules launch through `node:child_process`, such as
+ * `spawnSync("bun", ["lint"])`, which knip also reads.
  * @returns {string[]} Subcommands for knip's `ignoreBinaries`.
  */
-export function listUsedBunSubcommandsUnknownToKnip(projectDirectory, scripts, codeSources) {
+export function listUsedBunSubcommandsUnknownToKnip(projectDirectory, scripts, codeCommands) {
   const candidates = BUN_SUBCOMMANDS_UNKNOWN_TO_KNIP.filter((subcommand) => !Object.hasOwn(scripts, subcommand));
   const commandSources = [...Object.values(scripts), ...readWorkflowFiles(projectDirectory)];
   return candidates.filter(
     (subcommand) =>
       commandSources.some((source) => bunCommandPattern(subcommand).test(source)) ||
-      codeSources.some((source) => bunSpawnPattern(subcommand).test(source)),
+      codeCommands.some(([executable, firstArgument]) => executable === BUN && firstArgument === subcommand),
   );
 }

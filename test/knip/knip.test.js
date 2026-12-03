@@ -286,6 +286,39 @@ describe("createKnipConfig", () => {
     });
   });
 
+  it("solo cuenta lanzamientos reales de child_process: no comentarios, datos sueltos ni Bun.spawn", () => {
+    const manifest = JSON.stringify({ scripts: { deploy: "bun scripts/deploy.ts", run: "bun scripts/deploy.ts" } });
+    const notLaunches = [
+      'import { spawnSync } from "node:child_process";',
+      '// spawnSync("bun", ["run", "deploy", "--dry-run"]);',
+      'const commands = [["bun", ["run", "deploy", "--dry-run"]]];',
+      'Bun.spawn(["bun", "run", "deploy", "--dry-run"]);',
+      'spawnSync("bun", ["run", "deploy"]);',
+      "export { commands };",
+      "",
+    ].join("\n");
+    const withoutImport = 'spawnSync("bun", ["run", "deploy", "--dry-run"]);\nspawnSync("bun", ["lint"]);\n';
+    const lintComment = 'import { spawnSync } from "node:child_process";\n// spawnSync("bun", ["lint"]);\n';
+    const files = {
+      "package.json": manifest,
+      "scripts/deploy.ts": EMPTY_MODULE,
+      "tests/deploy.test.ts": notLaunches,
+      "tests/no-import.test.ts": withoutImport,
+      "tests/lint.test.ts": lintComment,
+    };
+    withProject(files, (projectDirectory) => {
+      const config = createKnipConfig({}, { projectDirectory });
+      assert.equal(config.ignoreUnresolved, undefined);
+      assert.equal(config.ignoreBinaries, undefined);
+    });
+    // knip's `argsAfter` finds a script called `run` at the subcommand and forwards the script name as an argument,
+    // so `bun run run` expands the script and knip reports its file even without arguments.
+    const scriptCalledRun = 'import { spawnSync } from "node:child_process";\nspawnSync("bun", ["run", "run"]);\n';
+    withProject({ ...files, "tests/deploy.test.ts": scriptCalledRun }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreUnresolved, ["scripts/deploy.ts"]);
+    });
+  });
+
   it("suma los tipos de issue que el proyecto ignora en la misma carpeta de componentes de shadcn", () => {
     const shadcnConfig = JSON.stringify({ aliases: { ui: "@/components/ui" } });
     withProject(

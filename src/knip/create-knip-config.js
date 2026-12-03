@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { listUsedBunSubcommandsUnknownToKnip } from "./bun-subcommands.js";
+import { listChildProcessCommands } from "./child-process-calls.js";
 import { listScriptFilesUnresolvedFromCode } from "./code-launched-scripts.js";
 import { listModuleFiles, MODULE_EXTENSIONS } from "./project-files.js";
 import { findShadcnComponentsFolder } from "./shadcn-components.js";
@@ -286,12 +287,15 @@ export function createKnipConfig(overrides = {}, options = {}) {
     ...(overrides.ignoreDependencies ?? []),
   ];
   const scripts = readScripts(manifest);
-  const modules = listModuleFiles(projectDirectory).map((filePath) => ({ filePath, source: readFileSync(filePath, "utf8") }));
+  const modules = listModuleFiles(projectDirectory).map((filePath) => ({
+    filePath,
+    commands: listChildProcessCommands(filePath, readFileSync(filePath, "utf8")),
+  }));
   const ignoreBinaries = [
     ...listUsedBunSubcommandsUnknownToKnip(
       projectDirectory,
       scripts,
-      modules.map((module) => module.source),
+      modules.flatMap((module) => module.commands),
     ),
     ...(overrides.ignoreBinaries ?? []),
   ];
