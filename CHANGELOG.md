@@ -4,6 +4,8 @@ Todos los cambios relevantes de `@golfo/lint` se documentan en este archivo, seg
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
 ### Fixed
 
 - `golfo-lint unused` ya no reporta `cloudflare` como dependencia sin declarar en un proyecto de Cloudflare Workers que importa los módulos del runtime (`cloudflare:workers`): no son un paquete de npm, los pone la plataforma. Si el proyecto declara el paquete `cloudflare`, knip lo sigue revisando.
