@@ -8,6 +8,11 @@ export interface StylelintConfigOptions {
   bem?: boolean;
   /** Extra globs to skip, besides dependencies and build output. */
   ignoreFiles?: string[];
+  /**
+   * Folder the globs of `ignoreFiles` are relative to. By default Stylelint resolves them from the folder of the
+   * config file.
+   */
+  projectDirectory?: string;
 }
 
 /** Builds the shared Stylelint config: error-catching rules only; disable comments are ignored. */

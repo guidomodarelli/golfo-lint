@@ -48,4 +48,14 @@ describe("createDependencyCruiserConfig", () => {
     const config = createDependencyCruiserConfig({ hexagonalModulesPath: "src/modules" });
     assert.ok(config.forbidden.every((rule) => rule.severity === "error"));
   });
+
+  it("no recorre la salida del build ni los módulos generados (*.gen.*), que la herramienta reescribe en cada build", () => {
+    const excluded = new RegExp(/** @type {{ exclude: { path: string } }} */ (createDependencyCruiserConfig().options).exclude.path, "u");
+    assert.equal(excluded.test("src/routeTree.gen.ts"), true);
+    assert.equal(excluded.test("src/client/sdk.gen.mts"), true);
+    assert.equal(excluded.test("dist/assets/index.js"), true);
+    assert.equal(excluded.test("src/generator.ts"), false);
+    assert.equal(excluded.test("src/gen.ts"), false);
+    assert.equal(excluded.test("src/routes/gen/index.ts"), false);
+  });
 });

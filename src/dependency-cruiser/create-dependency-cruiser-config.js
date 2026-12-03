@@ -23,10 +23,21 @@ const MOCK_CODE_PATH = String.raw`(^|/)(mocks|__mocks__|dev-mocks)/`;
 const DEVELOPMENT_ONLY_PACKAGE_PATH = "/@golfo/lint/src/react-scan/";
 
 /**
- * Folders of generated code that are never cruised. `node_modules` is not one of them: excluding it would also drop
+ * Folders of build output that are never cruised. `node_modules` is not one of them: excluding it would also drop
  * the dependencies on packages, which the package rules check; `doNotFollow` keeps their insides out.
  */
-const EXCLUDED_PATH = String.raw`(^|/)(dist|build|out|coverage|\.next|\.turbo|\.vercel)/`;
+const BUILD_OUTPUT_PATH = String.raw`(^|/)(dist|build|out|coverage|\.next|\.turbo|\.vercel)/`;
+
+/**
+ * Modules a tool generates and rewrites on every build, named `*.gen.*` by convention: the route tree of TanStack
+ * Router (`src/routeTree.gen.ts`), which imports every route and, to register the router's types,
+ * `import type { getRouter } from "./router"`, while the router imports the tree back. Nobody can fix a cycle or a
+ * boundary in a file the tool overwrites, so they are never cruised.
+ */
+const GENERATED_MODULE_PATH = String.raw`(^|/)[^/]+\.gen\.[cm]?[jt]sx?$`;
+
+/** Modules that are never cruised: build output and generated modules. */
+const EXCLUDED_PATH = `${BUILD_OUTPUT_PATH}|${GENERATED_MODULE_PATH}`;
 
 /**
  * @typedef {object} ForbiddenRule

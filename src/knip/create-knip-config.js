@@ -2,6 +2,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { listUsedBunSubcommandsUnknownToKnip } from "./bun-subcommands.js";
+import { listModuleFiles, MODULE_EXTENSIONS } from "./project-files.js";
+import { findShadcnComponentsFolder } from "./shadcn-components.js";
 
 /**
  * @typedef {object} KnipConfig
@@ -12,20 +15,15 @@ import process from "node:process";
  * @property {string[]} [ignoreBinaries] - Executables to leave out of the report.
  * @property {string[]} [entry] - Entry files, when knip's plugins do not find them.
  * @property {string[]} [project] - Files that make up the project.
+ * @property {Record<string, string[]>} [ignoreIssues] - Issue types to leave out of the report, by file glob.
  */
 
 /** Folders and names of the entry files knip uses when a config sets none: `{index,cli,main}` in the root and `src`. */
 const KNIP_DEFAULT_ENTRY_FOLDERS = ["", "src"];
 const KNIP_DEFAULT_ENTRY_NAMES = ["index", "cli", "main"];
 
-/** Extensions of JavaScript and TypeScript modules. */
-const MODULE_EXTENSIONS = ["js", "cjs", "mjs", "jsx", "ts", "cts", "mts", "tsx"];
-
-/** Folders that hold the code of the golfo projects, searched for imports of the Next.js built-in packages. */
-const SOURCE_FOLDERS = ["app", "pages", "src", "components", "lib", "hooks"];
-
-/** Folders never searched: dependencies and build output. */
-const SKIPPED_FOLDERS = new Set(["node_modules", ".next", "dist", "build", "out", "coverage"]);
+/** Folders that hold the code of the golfo projects, searched for imports of the packages a runtime provides. */
+const SOURCE_FOLDERS = ["app", "pages", "src", "components", "lib", "hooks", "worker", "workers", "functions", "test", "tests"];
 
 /**
  * Configs of `@golfo/rp`, which knip has no plugin for: `golfo-rp create-version` imports the file and reads its
@@ -38,6 +36,27 @@ const GOLFO_RP_CONFIG_FILES = ["golfo-rp.config.js", "golfo-rp.config.cjs", "gol
  * Next.js docs make installing them optional.
  */
 const NEXT_BUILT_IN_PACKAGES = ["server-only", "client-only"];
+
+/**
+ * Prefix of the modules the Cloudflare Workers runtime provides (`cloudflare:workers`, `cloudflare:sockets`,
+ * `cloudflare:test`). They are not npm packages, but knip reads `cloudflare:workers` as the package `cloudflare` and
+ * reports it as an unlisted dependency.
+ */
+const CLOUDFLARE_RUNTIME_MODULE_PREFIX = "cloudflare:";
+
+/** Package name knip derives from the Cloudflare runtime modules. */
+const CLOUDFLARE_RUNTIME_PACKAGE = "cloudflare";
+
+/** Configs of Wrangler, the Cloudflare Workers CLI, in the root of a project that deploys to Workers. */
+const WRANGLER_CONFIG_FILES = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"];
+
+/** Packages that make a project a Cloudflare Workers project: Wrangler and the `@cloudflare/*` tooling. */
+const CLOUDFLARE_PACKAGE_PATTERN = /^(?:wrangler|@cloudflare\/.+)$/u;
+
+/**
+ * Issue types left out of the report for the components the shadcn CLI copies: they export every part, used or not.
+ */
+const SHADCN_COMPONENT_IGNORED_ISSUES = ["exports", "types"];
 
 /** Package that makes a project a Next.js app. */
 const NEXT_PACKAGE = "next";
@@ -94,22 +113,39 @@ export const KNIP_DEFAULTS = {
 };
 
 /**
- * Reads the packages a project declares in any dependency field.
+ * Reads a project's `package.json`.
  * @param {string} projectDirectory - Folder with the project's `package.json`.
+ * @returns {Record<string, unknown>} Manifest, empty when there is none.
+ */
+function readManifest(projectDirectory) {
+  const manifestPath = path.join(projectDirectory, "package.json");
+  return existsSync(manifestPath)
+    ? /** @type {Record<string, unknown>} */ (JSON.parse(readFileSync(manifestPath, "utf8")))
+    : {};
+}
+
+/**
+ * Reads the packages a project declares in any dependency field.
+ * @param {Record<string, unknown>} manifest - The project's `package.json`.
  * @returns {Set<string>} Declared package names.
  */
-function readDeclaredPackages(projectDirectory) {
-  const manifestPath = path.join(projectDirectory, "package.json");
-  if (!existsSync(manifestPath)) {
-    return new Set();
-  }
-  const manifest = /** @type {Record<string, unknown>} */ (JSON.parse(readFileSync(manifestPath, "utf8")));
+function readDeclaredPackages(manifest) {
   return new Set(
     DEPENDENCY_FIELDS.flatMap((field) => {
       const dependencies = manifest[field];
       return typeof dependencies === "object" && dependencies !== null ? Object.keys(dependencies) : [];
     }),
   );
+}
+
+/**
+ * Reads the scripts of a project.
+ * @param {Record<string, unknown>} manifest - The project's `package.json`.
+ * @returns {Record<string, string>} Scripts by name, empty when there are none.
+ */
+function readScripts(manifest) {
+  const { scripts } = manifest;
+  return typeof scripts === "object" && scripts !== null ? /** @type {Record<string, string>} */ (scripts) : {};
 }
 
 /**
@@ -153,53 +189,104 @@ function listPlaywrightConfigs(projectDirectory, declaredPackages) {
   return readdirSync(projectDirectory).filter((fileName) => PLAYWRIGHT_CONFIG_PATTERN.test(fileName));
 }
 
+
 /**
- * Lists the module files under a folder, skipping dependencies and build output.
- * @param {string} folder - Folder to walk.
- * @returns {string[]} Absolute paths.
+ * Reads the source files of the project's code folders.
+ * @param {string} projectDirectory - Folder of the project.
+ * @returns {string[]} Contents of each module.
  */
-function listModuleFiles(folder) {
-  if (!existsSync(folder)) {
-    return [];
-  }
-  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
-    const entryPath = path.join(folder, entry.name);
-    if (entry.isDirectory()) {
-      return SKIPPED_FOLDERS.has(entry.name) ? [] : listModuleFiles(entryPath);
-    }
-    return MODULE_EXTENSIONS.includes(path.extname(entry.name).slice(1)) ? [entryPath] : [];
-  });
+function readSources(projectDirectory) {
+  return SOURCE_FOLDERS.flatMap((folder) => listModuleFiles(path.join(projectDirectory, folder))).map((filePath) =>
+    readFileSync(filePath, "utf8"),
+  );
 }
 
 /**
- * Lists the Next.js built-in packages the project imports. Only those are ignored: knip hints to remove an ignored
- * dependency that nothing uses.
- * @param {string} projectDirectory - Folder of the project.
- * @returns {string[]} Imported built-in packages.
+ * Tells whether a source imports a module whose specifier starts with a prefix, in either kind of quotes.
+ * @param {string[]} sources - Contents of the project's modules.
+ * @param {string} specifierPrefix - Start of the specifier, or the whole specifier.
+ * @returns {boolean} Whether any source mentions it.
  */
-function listImportedBuiltInPackages(projectDirectory) {
-  const sources = SOURCE_FOLDERS.flatMap((folder) => listModuleFiles(path.join(projectDirectory, folder))).map(
-    (filePath) => readFileSync(filePath, "utf8"),
+function mentionsSpecifier(sources, specifierPrefix) {
+  return sources.some((source) => source.includes(`"${specifierPrefix}`) || source.includes(`'${specifierPrefix}`));
+}
+
+/**
+ * Tells whether a project deploys to Cloudflare Workers: it has a Wrangler config or depends on Cloudflare tooling.
+ * @param {string} projectDirectory - Folder of the project.
+ * @param {Set<string>} declaredPackages - Packages the project declares.
+ * @returns {boolean} Whether it is a Workers project.
+ */
+function isCloudflareWorkersProject(projectDirectory, declaredPackages) {
+  return (
+    WRANGLER_CONFIG_FILES.some((fileName) => existsSync(path.join(projectDirectory, fileName))) ||
+    [...declaredPackages].some((packageName) => CLOUDFLARE_PACKAGE_PATTERN.test(packageName))
   );
-  return NEXT_BUILT_IN_PACKAGES.filter((packageName) =>
-    sources.some((source) => source.includes(`"${packageName}"`) || source.includes(`'${packageName}'`)),
-  );
+}
+
+/**
+ * Lists the packages a runtime provides that the project imports: the Next.js built-in packages in a Next.js app and
+ * the Cloudflare runtime modules in a Workers project. Only those are ignored, and only when the project does not
+ * declare them: knip hints to remove an ignored dependency that nothing uses.
+ * @param {string} projectDirectory - Folder of the project.
+ * @param {Set<string>} declaredPackages - Packages the project declares.
+ * @returns {string[]} Imported runtime packages.
+ */
+function listImportedRuntimePackages(projectDirectory, declaredPackages) {
+  const isNextProject = declaredPackages.has(NEXT_PACKAGE);
+  const isWorkersProject =
+    !declaredPackages.has(CLOUDFLARE_RUNTIME_PACKAGE) && isCloudflareWorkersProject(projectDirectory, declaredPackages);
+  if (!isNextProject && !isWorkersProject) {
+    return [];
+  }
+  const sources = readSources(projectDirectory);
+  return [
+    ...(isNextProject ? NEXT_BUILT_IN_PACKAGES.filter((packageName) => mentionsSpecifier(sources, packageName)) : []),
+    ...(isWorkersProject && mentionsSpecifier(sources, CLOUDFLARE_RUNTIME_MODULE_PREFIX) ? [CLOUDFLARE_RUNTIME_PACKAGE] : []),
+  ];
+}
+
+/**
+ * Leaves the unused exports of the shadcn components out of the report, on top of the project's own `ignoreIssues`.
+ * @param {string} projectDirectory - Folder of the project.
+ * @param {Record<string, string[]>} [projectIgnoreIssues] - Issues the project ignores.
+ * @returns {Record<string, string[]> | undefined} Issues to ignore, or `undefined` when there are none.
+ */
+function buildIgnoreIssues(projectDirectory, projectIgnoreIssues) {
+  const componentsFolder = findShadcnComponentsFolder(projectDirectory);
+  if (componentsFolder === undefined) {
+    return projectIgnoreIssues;
+  }
+  const componentsGlob = `${componentsFolder}/**`;
+  // A project entry for the same glob adds its issue types to the shared ones instead of replacing them.
+  const issueTypes = new Set([...SHADCN_COMPONENT_IGNORED_ISSUES, ...(projectIgnoreIssues?.[componentsGlob] ?? [])]);
+  return { ...projectIgnoreIssues, [componentsGlob]: [...issueTypes] };
 }
 
 /**
  * Builds a knip config from the shared defaults, to export from `knip.config.js`. It adds as entries the `@golfo/rp`
  * config, the files other tools load (`TOOL_ENTRY_FILES`) and every Playwright config; in a Next.js project, it
- * accepts `server-only` and `client-only` without declaring them.
- * @param {KnipConfig & Record<string, unknown>} [overrides] - Project values that replace the defaults; `entry`
- * and `ignoreDependencies` add to the defaults instead.
+ * accepts `server-only` and `client-only` without declaring them; in a Cloudflare Workers project, the runtime modules
+ * (`cloudflare:workers`); it accepts the Bun subcommands knip does not know (`bun lint`, `bun fmt`) and the unused
+ * parts of the components the shadcn CLI copies.
+ * @param {KnipConfig & Record<string, unknown>} [overrides] - Project values that replace the defaults; `entry`,
+ * `ignoreDependencies`, `ignoreBinaries` and `ignoreIssues` add to the defaults instead.
  * @param {{ projectDirectory?: string }} [options] - Folder of the project (default: the current one).
  * @returns {KnipConfig & Record<string, unknown>} knip config.
  */
 export function createKnipConfig(overrides = {}, options = {}) {
   const projectDirectory = options.projectDirectory ?? process.cwd();
-  const declaredPackages = readDeclaredPackages(projectDirectory);
-  const builtInPackages = declaredPackages.has(NEXT_PACKAGE) ? listImportedBuiltInPackages(projectDirectory) : [];
-  const ignoreDependencies = [...builtInPackages, ...(overrides.ignoreDependencies ?? [])];
+  const manifest = readManifest(projectDirectory);
+  const declaredPackages = readDeclaredPackages(manifest);
+  const ignoreDependencies = [
+    ...listImportedRuntimePackages(projectDirectory, declaredPackages),
+    ...(overrides.ignoreDependencies ?? []),
+  ];
+  const ignoreBinaries = [
+    ...listUsedBunSubcommandsUnknownToKnip(projectDirectory, readScripts(manifest)),
+    ...(overrides.ignoreBinaries ?? []),
+  ];
+  const ignoreIssues = buildIgnoreIssues(projectDirectory, overrides.ignoreIssues);
   const entry = listEntryFiles(projectDirectory, overrides.entry ?? [], declaredPackages);
   const playwrightConfigs = listPlaywrightConfigs(projectDirectory, declaredPackages);
   return {
@@ -208,5 +295,7 @@ export function createKnipConfig(overrides = {}, options = {}) {
     ...overrides,
     ...(entry === undefined ? {} : { entry }),
     ...(ignoreDependencies.length > 0 ? { ignoreDependencies } : {}),
+    ...(ignoreBinaries.length > 0 ? { ignoreBinaries } : {}),
+    ...(ignoreIssues === undefined ? {} : { ignoreIssues }),
   };
 }

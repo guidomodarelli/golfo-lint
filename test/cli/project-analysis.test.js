@@ -99,6 +99,46 @@ function createProjectWithPackages(manifest, mainSource) {
   return folder;
 }
 
+/**
+ * Creates a temporary project with the given files.
+ * @param {Record<string, string>} files - Contents by path relative to the project.
+ * @param {string} [folderName] - Name of the project folder inside the temporary folder.
+ * @returns {string} Project folder.
+ */
+function createProjectWithFiles(files, folderName = "app") {
+  const folder = path.join(createTemporaryFolder(), folderName);
+  for (const [relativePath, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(folder, relativePath)), { recursive: true });
+    writeFileSync(path.join(folder, relativePath), content);
+  }
+  return folder;
+}
+
+/**
+ * A TanStack Start app as the template creates it: TanStack Router's generated route tree, which imports the router's
+ * type back, a Cloudflare Workers entry, the components the shadcn CLI copies and Bun subcommands in the scripts.
+ */
+const TANSTACK_WORKERS_PROJECT = {
+  "package.json": JSON.stringify({
+    name: "app",
+    type: "module",
+    scripts: { check: "bun lint --type-aware && bun check", format: "bun fmt" },
+  }),
+  "tsconfig.json": JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", allowImportingTsExtensions: true, noEmit: true } }),
+  "wrangler.jsonc": JSON.stringify({ main: "src/index.ts" }),
+  "components.json": JSON.stringify({ aliases: { components: "@/components", ui: "@/components/ui" } }),
+  "src/index.ts": [
+    'import { env } from "cloudflare:workers";',
+    'import { Alert } from "./components/ui/alert.ts";',
+    'import { getRouter } from "./router.ts";',
+    "export default { fetch: () => [env, Alert, getRouter] };",
+    "",
+  ].join("\n"),
+  "src/components/ui/alert.ts": "export function Alert() {}\nexport function AlertTitle() {}\n",
+  "src/router.ts": 'import { routeTree } from "./routeTree.gen.ts";\nexport function getRouter() {\n  return routeTree;\n}\n',
+  "src/routeTree.gen.ts": 'import type { getRouter } from "./router.ts";\nexport const routeTree = { id: "root" };\ndeclare module "@tanstack/react-start" {\n  interface Register {\n    router: ReturnType<typeof getRouter>;\n  }\n}\n',
+};
+
 after(() => {
   for (const folder of temporaryFolders) {
     rmSync(folder, { recursive: true, force: true });
@@ -114,6 +154,11 @@ describe("golfo-lint architecture", () => {
   it("detecta que domain importa infrastructure con las reglas hexagonales", async () => {
     const { exitCode } = await runSilently("architecture", fixturePath("architecture"));
     assert.notEqual(exitCode, EXIT_CODE_SUCCESS);
+  });
+
+  it("no analiza los módulos generados, como el árbol de rutas de TanStack Router que importa el tipo del router", async () => {
+    const { exitCode } = await runSilently("architecture", createProjectWithFiles(TANSTACK_WORKERS_PROJECT));
+    assert.equal(exitCode, EXIT_CODE_SUCCESS);
   });
 
   it("pasa cuando las dependencias respetan las reglas", async () => {
@@ -187,6 +232,21 @@ describe("golfo-lint react", () => {
   });
 });
 
+describe("golfo-lint unused", () => {
+  it("acepta los módulos de Cloudflare Workers, los subcomandos de Bun y las partes sin uso de los componentes de shadcn", async () => {
+    const { exitCode } = await runSilently("unused", createProjectWithFiles(TANSTACK_WORKERS_PROJECT));
+    assert.equal(exitCode, EXIT_CODE_SUCCESS);
+  });
+
+  it("sigue reportando los exports sin uso fuera de los componentes de shadcn", async () => {
+    const project = createProjectWithFiles({
+      ...TANSTACK_WORKERS_PROJECT,
+      "src/router.ts": `${TANSTACK_WORKERS_PROJECT["src/router.ts"]}export const forgotten = 1;\n`,
+    });
+    assert.notEqual((await runSilently("unused", project)).exitCode, EXIT_CODE_SUCCESS);
+  });
+});
+
 describe("golfo-lint styles", () => {
   it("detecta propiedades desconocidas, ids e !important en SCSS", async () => {
     const { exitCode } = await runSilently("styles", fixturePath("styles"));
@@ -206,6 +266,16 @@ describe("golfo-lint styles", () => {
       runTool: (invocation) => spawnTool({ ...invocation, stdio: "ignore" }),
     });
     assert.equal(exitCode, EXIT_CODE_SUCCESS);
+  });
+
+  it("sin config propia, no analiza la salida del build aunque la carpeta del proyecto tenga caracteres de glob", async () => {
+    const project = createProjectWithFiles(
+      { "package.json": "{}", "src/app.css": ".app { color: red; }\n", "dist/assets/app.css": ".a { colr: red; }\n" },
+      "proyecto (copia) [1]",
+    );
+    assert.equal((await runSilently("styles", project)).exitCode, EXIT_CODE_SUCCESS);
+    writeFileSync(path.join(project, "src/app.css"), ".app { colr: red; }\n");
+    assert.notEqual((await runSilently("styles", project)).exitCode, EXIT_CODE_SUCCESS);
   });
 
   it("pasa cuando no hay archivos de estilos", async () => {

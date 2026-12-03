@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -14,6 +14,30 @@ import { createKnipConfig, KNIP_DEFAULTS } from "../../src/knip/index.js";
 function fixturePath(name) {
   return fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 }
+
+/**
+ * Creates a temporary project with the given files, runs a callback on it and removes it.
+ * @param {Record<string, string>} files - Contents by path relative to the project.
+ * @param {(projectDirectory: string) => void} check - Assertions on the project.
+ */
+function withProject(files, check) {
+  const projectDirectory = mkdtempSync(path.join(tmpdir(), "golfo-knip-"));
+  try {
+    for (const [relativePath, content] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(projectDirectory, relativePath)), { recursive: true });
+      writeFileSync(path.join(projectDirectory, relativePath), content);
+    }
+    check(projectDirectory);
+  } finally {
+    rmSync(projectDirectory, { recursive: true, force: true });
+  }
+}
+
+/** Worker that imports a module of the Cloudflare Workers runtime. */
+const WORKER_SOURCE = 'import { env } from "cloudflare:workers";\nexport default { fetch: () => new Response(env.NAME) };\n';
+
+/** Module without imports. */
+const EMPTY_MODULE = "export {};\n";
 
 describe("createKnipConfig", () => {
   it("parte de los valores compartidos", () => {
@@ -70,5 +94,169 @@ describe("createKnipConfig", () => {
   it("le pasa al plugin de Playwright todas sus configs, también las de otras suites", () => {
     const config = createKnipConfig({}, { projectDirectory: fixturePath("next-project") });
     assert.deepEqual(config.playwright, { config: ["playwright.ui.config.ts"] });
+  });
+
+  it("acepta los módulos del runtime de Cloudflare Workers en un proyecto de Workers que los importa", () => {
+    withProject({ "package.json": "{}", "wrangler.jsonc": "{}", "src/index.ts": WORKER_SOURCE }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreDependencies, ["cloudflare"]);
+    });
+    const viteProject = JSON.stringify({ devDependencies: { "@cloudflare/vite-plugin": "1.0.0" } });
+    withProject({ "package.json": viteProject, "src/server.ts": WORKER_SOURCE }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreDependencies, ["cloudflare"]);
+    });
+  });
+
+  it("no acepta cloudflare fuera de Workers, si nada lo importa o si el proyecto declara el paquete cloudflare", () => {
+    withProject({ "package.json": "{}", "src/index.ts": WORKER_SOURCE }, (projectDirectory) => {
+      assert.equal(createKnipConfig({}, { projectDirectory }).ignoreDependencies, undefined);
+    });
+    withProject({ "package.json": "{}", "wrangler.jsonc": "{}", "src/index.ts": EMPTY_MODULE }, (projectDirectory) => {
+      assert.equal(createKnipConfig({}, { projectDirectory }).ignoreDependencies, undefined);
+    });
+    const sdkProject = JSON.stringify({ dependencies: { cloudflare: "5.0.0" } });
+    withProject({ "package.json": sdkProject, "wrangler.jsonc": "{}", "src/index.ts": WORKER_SOURCE }, (projectDirectory) => {
+      assert.equal(createKnipConfig({}, { projectDirectory }).ignoreDependencies, undefined);
+    });
+  });
+
+  it("acepta los subcomandos de Bun que knip no conoce, usados en scripts o workflows", () => {
+    const manifest = JSON.stringify({ scripts: { format: "bun fmt", check: "bun lint --type-aware && bun check" } });
+    withProject({ "package.json": manifest }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({ ignoreBinaries: ["deploy"] }, { projectDirectory }).ignoreBinaries, [
+        "lint",
+        "fmt",
+        "deploy",
+      ]);
+    });
+    const workflow = "jobs:\n  lint:\n    steps:\n      - run: bun lint\n";
+    withProject({ "package.json": "{}", ".github/workflows/ci.yml": workflow }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["lint"]);
+    });
+    const action = "runs:\n  using: composite\n  steps:\n    - run: bun fmt --check\n      shell: bash\n";
+    withProject({ "package.json": "{}", ".github/actions/setup/action.yml": action }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["fmt"]);
+    });
+    const quotedWorkflow = "jobs:\n  lint:\n    steps:\n      - run: \"bun lint\"\n      - run: 'bun fmt'\n";
+    withProject({ "package.json": "{}", ".github/workflows/ci.yml": quotedWorkflow }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["lint", "fmt"]);
+    });
+  });
+
+  it("acepta los subcomandos de Bun que el código lanza con spawn, que knip también lee", () => {
+    const test = 'import { spawnSync } from "node:child_process";\nspawnSync("bun", ["lint", "-f", "json"]);\n';
+    withProject({ "package.json": "{}", "scripts/lint-config.test.ts": test }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["lint"]);
+    });
+    const unrelated = 'import { spawnSync } from "node:child_process";\nspawnSync("bun", ["run", "lint"]);\n';
+    withProject({ "package.json": "{}", "scripts/run.ts": unrelated }, (projectDirectory) => {
+      assert.equal(createKnipConfig({}, { projectDirectory }).ignoreBinaries, undefined);
+    });
+  });
+
+  it("no ignora un subcomando de Bun que es un script, que nadie corre o que solo empieza igual", () => {
+    const manifest = JSON.stringify({ scripts: { lint: "eslint .", ci: "bun lint && bun lint:fix && bun check" } });
+    withProject({ "package.json": manifest }, (projectDirectory) => {
+      assert.equal(createKnipConfig({}, { projectDirectory }).ignoreBinaries, undefined);
+    });
+  });
+
+  it("no reporta las partes sin uso de los componentes que copia el CLI de shadcn", () => {
+    const shadcnConfig = JSON.stringify({ aliases: { components: "@/components", ui: "@/components/ui" } });
+    withProject(
+      { "package.json": "{}", "components.json": shadcnConfig, "src/components/ui/alert.tsx": EMPTY_MODULE },
+      (projectDirectory) => {
+        const config = createKnipConfig({ ignoreIssues: { "src/legacy/**": ["files"] } }, { projectDirectory });
+        assert.deepEqual(config.ignoreIssues, {
+          "src/components/ui/**": ["exports", "types"],
+          "src/legacy/**": ["files"],
+        });
+      },
+    );
+    const nextShadcnConfig = JSON.stringify({ aliases: { components: "~/components" } });
+    withProject(
+      { "package.json": "{}", "components.json": nextShadcnConfig, "components/ui/button.tsx": EMPTY_MODULE },
+      (projectDirectory) => {
+        assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, { "components/ui/**": ["exports", "types"] });
+      },
+    );
+  });
+
+  it("resuelve el alias de shadcn con los paths de tsconfig.json, también con comentarios y alias propios", () => {
+    const shadcnConfig = JSON.stringify({ aliases: { components: "@/components", ui: "@/components/ui" } });
+    const rootAliasTsconfig = '{\n  // Next.js sin src\n  "compilerOptions": { "paths": { "@/*": ["./*"] } },\n}\n';
+    withProject(
+      {
+        "package.json": "{}",
+        "components.json": shadcnConfig,
+        "tsconfig.json": rootAliasTsconfig,
+        "components/ui/button.tsx": EMPTY_MODULE,
+        "src/components/ui/legacy.tsx": EMPTY_MODULE,
+      },
+      (projectDirectory) => {
+        assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, { "components/ui/**": ["exports", "types"] });
+      },
+    );
+    const packageAliasConfig = JSON.stringify({ aliases: { components: "#ui/components", ui: "#ui/components/ui" } });
+    const packageAliasTsconfig = JSON.stringify({ compilerOptions: { paths: { "#ui/*": ["./packages/ui/src/*"] } } });
+    withProject(
+      {
+        "package.json": "{}",
+        "components.json": packageAliasConfig,
+        "tsconfig.json": packageAliasTsconfig,
+        "packages/ui/src/components/ui/card.tsx": EMPTY_MODULE,
+      },
+      (projectDirectory) => {
+        assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, {
+          "packages/ui/src/components/ui/**": ["exports", "types"],
+        });
+      },
+    );
+  });
+
+  it("elige el patrón de paths que elige TypeScript: el exacto y, si no, el de prefijo más largo", () => {
+    const shadcnConfig = JSON.stringify({ aliases: { ui: "@/components/ui" } });
+    const files = {
+      "package.json": "{}",
+      "components.json": shadcnConfig,
+      "src/components/ui/legacy.tsx": EMPTY_MODULE,
+      "ui-kit/button.tsx": EMPTY_MODULE,
+      "packages/components/ui/card.tsx": EMPTY_MODULE,
+    };
+    const exactTsconfig = JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"], "@/components/ui": ["./ui-kit"] } } });
+    withProject({ ...files, "tsconfig.json": exactTsconfig }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, { "ui-kit/**": ["exports", "types"] });
+    });
+    const prefixTsconfig = JSON.stringify({
+      compilerOptions: { paths: { "@/*": ["./src/*"], "@/components/*": ["./packages/components/*"] } },
+    });
+    withProject({ ...files, "tsconfig.json": prefixTsconfig }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, {
+        "packages/components/ui/**": ["exports", "types"],
+      });
+    });
+  });
+
+  it("suma los tipos de issue que el proyecto ignora en la misma carpeta de componentes de shadcn", () => {
+    const shadcnConfig = JSON.stringify({ aliases: { ui: "@/components/ui" } });
+    withProject(
+      { "package.json": "{}", "components.json": shadcnConfig, "src/components/ui/alert.tsx": EMPTY_MODULE },
+      (projectDirectory) => {
+        const config = createKnipConfig(
+          { ignoreIssues: { "src/components/ui/**": ["enumMembers", "exports"] } },
+          { projectDirectory },
+        );
+        assert.deepEqual(config.ignoreIssues, { "src/components/ui/**": ["exports", "types", "enumMembers"] });
+      },
+    );
+  });
+
+  it("sin components.json o sin la carpeta de componentes, no ignora exports", () => {
+    withProject({ "package.json": "{}", "src/components/ui/alert.tsx": EMPTY_MODULE }, (projectDirectory) => {
+      assert.equal(createKnipConfig({}, { projectDirectory }).ignoreIssues, undefined);
+    });
+    const shadcnConfig = JSON.stringify({ aliases: { ui: "@/components/ui" } });
+    withProject({ "package.json": "{}", "components.json": shadcnConfig }, (projectDirectory) => {
+      assert.equal(createKnipConfig({}, { projectDirectory }).ignoreIssues, undefined);
+    });
   });
 });
