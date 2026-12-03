@@ -136,6 +136,10 @@ describe("createKnipConfig", () => {
     withProject({ "package.json": "{}", ".github/actions/setup/action.yml": action }, (projectDirectory) => {
       assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["fmt"]);
     });
+    const quotedWorkflow = "jobs:\n  lint:\n    steps:\n      - run: \"bun lint\"\n      - run: 'bun fmt'\n";
+    withProject({ "package.json": "{}", ".github/workflows/ci.yml": quotedWorkflow }, (projectDirectory) => {
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["lint", "fmt"]);
+    });
   });
 
   it("acepta los subcomandos de Bun que el código lanza con spawn, que knip también lee", () => {
@@ -173,6 +177,52 @@ describe("createKnipConfig", () => {
       { "package.json": "{}", "components.json": nextShadcnConfig, "components/ui/button.tsx": EMPTY_MODULE },
       (projectDirectory) => {
         assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, { "components/ui/**": ["exports", "types"] });
+      },
+    );
+  });
+
+  it("resuelve el alias de shadcn con los paths de tsconfig.json, también con comentarios y alias propios", () => {
+    const shadcnConfig = JSON.stringify({ aliases: { components: "@/components", ui: "@/components/ui" } });
+    const rootAliasTsconfig = '{\n  // Next.js sin src\n  "compilerOptions": { "paths": { "@/*": ["./*"] } },\n}\n';
+    withProject(
+      {
+        "package.json": "{}",
+        "components.json": shadcnConfig,
+        "tsconfig.json": rootAliasTsconfig,
+        "components/ui/button.tsx": EMPTY_MODULE,
+        "src/components/ui/legacy.tsx": EMPTY_MODULE,
+      },
+      (projectDirectory) => {
+        assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, { "components/ui/**": ["exports", "types"] });
+      },
+    );
+    const packageAliasConfig = JSON.stringify({ aliases: { components: "#ui/components", ui: "#ui/components/ui" } });
+    const packageAliasTsconfig = JSON.stringify({ compilerOptions: { paths: { "#ui/*": ["./packages/ui/src/*"] } } });
+    withProject(
+      {
+        "package.json": "{}",
+        "components.json": packageAliasConfig,
+        "tsconfig.json": packageAliasTsconfig,
+        "packages/ui/src/components/ui/card.tsx": EMPTY_MODULE,
+      },
+      (projectDirectory) => {
+        assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreIssues, {
+          "packages/ui/src/components/ui/**": ["exports", "types"],
+        });
+      },
+    );
+  });
+
+  it("suma los tipos de issue que el proyecto ignora en la misma carpeta de componentes de shadcn", () => {
+    const shadcnConfig = JSON.stringify({ aliases: { ui: "@/components/ui" } });
+    withProject(
+      { "package.json": "{}", "components.json": shadcnConfig, "src/components/ui/alert.tsx": EMPTY_MODULE },
+      (projectDirectory) => {
+        const config = createKnipConfig(
+          { ignoreIssues: { "src/components/ui/**": ["enumMembers", "exports"] } },
+          { projectDirectory },
+        );
+        assert.deepEqual(config.ignoreIssues, { "src/components/ui/**": ["exports", "types", "enumMembers"] });
       },
     );
   });

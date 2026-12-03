@@ -257,7 +257,10 @@ function buildIgnoreIssues(projectDirectory, projectIgnoreIssues) {
   if (componentsFolder === undefined) {
     return projectIgnoreIssues;
   }
-  return { [`${componentsFolder}/**`]: SHADCN_COMPONENT_IGNORED_ISSUES, ...projectIgnoreIssues };
+  const componentsGlob = `${componentsFolder}/**`;
+  // A project entry for the same glob adds its issue types to the shared ones instead of replacing them.
+  const issueTypes = new Set([...SHADCN_COMPONENT_IGNORED_ISSUES, ...(projectIgnoreIssues?.[componentsGlob] ?? [])]);
+  return { ...projectIgnoreIssues, [componentsGlob]: [...issueTypes] };
 }
 
 /**

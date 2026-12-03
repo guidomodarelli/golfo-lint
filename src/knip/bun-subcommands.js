@@ -29,12 +29,13 @@ const QUOTE = "[\"'`]";
 
 /**
  * Builds the pattern of a `bun <subcommand>` command: `bun` as a word, then the subcommand and a word boundary that is
- * not the start of a longer name (`bun lint:fix` runs a script, not the subcommand).
+ * not the start of a longer name (`bun lint:fix` runs a script, not the subcommand). A quote also bounds it, for YAML
+ * steps written as `run: "bun lint"`.
  * @param {string} subcommand - Bun subcommand.
  * @returns {RegExp} Pattern.
  */
 function bunCommandPattern(subcommand) {
-  return new RegExp(String.raw`(?:^|[\s;&|(])bun\s+${subcommand}(?=$|[\s;&|)])`, "mu");
+  return new RegExp(String.raw`(?:^|[\s;&|("'])bun\s+${subcommand}(?=$|[\s;&|)"'])`, "mu");
 }
 
 /**

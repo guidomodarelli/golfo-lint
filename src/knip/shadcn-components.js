@@ -4,6 +4,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 /** Config the shadcn CLI writes in the root of the project. */
 const SHADCN_CONFIG_FILE = "components.json";
@@ -11,11 +12,17 @@ const SHADCN_CONFIG_FILE = "components.json";
 /** Subfolder of `aliases.components` where shadcn puts UI components when `aliases.ui` is not set. */
 const DEFAULT_UI_SUBFOLDER = "ui";
 
+/** Configs whose `compilerOptions.paths` define the import aliases shadcn writes, in the order shadcn reads them. */
+const ALIAS_CONFIG_FILES = ["tsconfig.json", "jsconfig.json"];
+
+/** Wildcard that ends a `paths` pattern and its targets (`"@/*": ["./src/*"]`). */
+const PATHS_WILDCARD = "*";
+
 /**
- * Folders an import alias may point to, in the order shadcn's templates map them in `tsconfig.json`
+ * Folders an alias may point to when no `paths` pattern matches it, in the order shadcn's templates map them
  * (`"@/*": ["./src/*"]` in Vite and TanStack Start, `"@/*": ["./*"]` in Next.js without `src`).
  */
-const ALIAS_TARGET_FOLDERS = ["src", ""];
+const FALLBACK_ALIAS_TARGET_FOLDERS = ["src", ""];
 
 /** Leading segment of an import alias, such as `@/` or `~/`, which is not a folder. */
 const ALIAS_PREFIX_PATTERN = /^[@~#][^/]*\//u;
@@ -41,8 +48,66 @@ function readUiAlias(projectDirectory) {
 }
 
 /**
+ * Reads the `paths` aliases of the project's TypeScript or JavaScript config, following `extends`.
+ * @param {string} projectDirectory - Folder of the project.
+ * @returns {{ paths: Record<string, string[]>, baseDirectory: string } | undefined} Aliases and the folder their
+ * targets are relative to, or `undefined` when no config declares `paths`.
+ */
+function readPathAliases(projectDirectory) {
+  for (const fileName of ALIAS_CONFIG_FILES) {
+    const configPath = path.join(projectDirectory, fileName);
+    if (!existsSync(configPath)) {
+      continue;
+    }
+    const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
+    if (error !== undefined) {
+      continue;
+    }
+    const { options } = ts.parseJsonConfigFileContent(config, ts.sys, projectDirectory, undefined, configPath);
+    if (options.paths !== undefined) {
+      // `pathsBasePath` is the folder of the config that declares `paths`, which `baseUrl` overrides.
+      const pathsBasePath = /** @type {{ pathsBasePath?: unknown }} */ (options).pathsBasePath;
+      const baseDirectory = options.baseUrl ?? (typeof pathsBasePath === "string" ? pathsBasePath : projectDirectory);
+      return { paths: options.paths, baseDirectory };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolves an import alias to the folders its `paths` patterns point to, as TypeScript does: an exact pattern, or a
+ * pattern ending in `*` whose prefix starts the alias.
+ * @param {string} alias - Alias, such as `@/components/ui`.
+ * @param {{ paths: Record<string, string[]>, baseDirectory: string }} aliases - The project's `paths`.
+ * @returns {string[]} Absolute candidate folders, in the order of the targets.
+ */
+function resolveAlias(alias, aliases) {
+  return Object.entries(aliases.paths).flatMap(([pattern, targets]) => {
+    if (pattern === alias) {
+      return targets.map((target) => path.resolve(aliases.baseDirectory, target));
+    }
+    if (!pattern.endsWith(PATHS_WILDCARD) || !alias.startsWith(pattern.slice(0, -PATHS_WILDCARD.length))) {
+      return [];
+    }
+    const rest = alias.slice(pattern.length - PATHS_WILDCARD.length);
+    return targets.map((target) => path.resolve(aliases.baseDirectory, target.replace(PATHS_WILDCARD, rest)));
+  });
+}
+
+/**
+ * Tells whether a path is an existing folder.
+ * @param {string} folderPath - Absolute path.
+ * @returns {boolean} Whether it is a folder.
+ */
+function isFolder(folderPath) {
+  return existsSync(folderPath) && statSync(folderPath).isDirectory();
+}
+
+/**
  * Finds the folder of the components the shadcn CLI copies into the project. Those files keep every part of the
- * component exported (`AlertTitle`, `AlertDescription`...), so pages can use them when they need them.
+ * component exported (`AlertTitle`, `AlertDescription`...), so pages can use them when they need them. The alias of
+ * `components.json` is resolved through the `paths` of `tsconfig.json` (or `jsconfig.json`); without `paths`, through
+ * the folders shadcn's templates use.
  * @param {string} projectDirectory - Folder of the project.
  * @returns {string | undefined} Folder relative to the project, with `/` separators, or `undefined` when the project
  * has no shadcn config or the folder does not exist.
@@ -52,9 +117,21 @@ export function findShadcnComponentsFolder(projectDirectory) {
   if (alias === undefined) {
     return undefined;
   }
-  const aliasPath = alias.replace(ALIAS_PREFIX_PATTERN, "");
-  return ALIAS_TARGET_FOLDERS.map((folder) => path.posix.join(folder, aliasPath)).find((folder) => {
-    const absolutePath = path.join(projectDirectory, folder);
-    return existsSync(absolutePath) && statSync(absolutePath).isDirectory();
-  });
+  const aliases = readPathAliases(projectDirectory);
+  const resolvedFolders = aliases === undefined ? [] : resolveAlias(alias, aliases);
+  const candidates =
+    resolvedFolders.length > 0
+      ? resolvedFolders
+      : FALLBACK_ALIAS_TARGET_FOLDERS.map((folder) =>
+          path.join(projectDirectory, folder, alias.replace(ALIAS_PREFIX_PATTERN, "")),
+        );
+  const componentsFolder = candidates.find((candidate) => isFolder(candidate));
+  if (componentsFolder === undefined) {
+    return undefined;
+  }
+  const relativeFolder = path.relative(projectDirectory, componentsFolder);
+  // A folder outside the project is not analyzed by knip, so there is nothing to ignore.
+  return relativeFolder.startsWith("..") || path.isAbsolute(relativeFolder)
+    ? undefined
+    : relativeFolder.split(path.sep).join("/");
 }
