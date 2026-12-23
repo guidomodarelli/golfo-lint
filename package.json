@@ -64,7 +64,7 @@
     "CHANGELOG.md"
   ],
   "engines": {
-    "node": ">=22.15"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "lint": "node bin/golfo-lint.js lint",
@@ -122,8 +122,10 @@
   "devDependencies": {
     "@golfo/rp": "2.0.0",
     "@types/node": "24.19.5",
+    "@types/semver": "7.8.0",
     "eslint": "10.17.0",
     "react-doctor": "0.9.23",
-    "react-scan": "0.5.7"
+    "react-scan": "0.5.7",
+    "semver": "7.8.6"
   }
 }

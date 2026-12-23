@@ -11,6 +11,7 @@ Todos los cambios relevantes de `@golfo/lint` se documentan en este archivo, seg
 
 ### Changed
 
+- Requiere Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` en vez de 22.15 o superior, porque lo pide Stylelint 18.
 - Se actualizan todas las herramientas, entre ellas ESLint 10.17, `eslint-plugin-unicorn` 81, `typescript-eslint` 8.77, Stylelint 18, knip 6.57, jscpd 5.4.4, dependency-cruiser 18.9, zizmor 1.33 y react-doctor 0.9.23. TypeScript sigue en 6.0.3 porque `typescript-eslint` no acepta la 7.
 - `golfo-lint lint` se prueba con Bun 1.5.0 estable y ya no necesita la versión canary.
 - `sonarjs/no-fixed-wait-in-tests` detecta más esperas fijas en tests: un proyecto que pasaba puede empezar a fallar.
