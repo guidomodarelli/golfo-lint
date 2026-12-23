@@ -40,6 +40,15 @@ import GOLFO_LINT_PLUGIN from "./plugin.js";
 const BUN_LINTER = "bun";
 
 /**
+ * Typed rules `bun lint` cannot run: it runs them in JavaScript, without the type checker calls they need, and exits
+ * with 2. ESLint keeps them. Remove a rule from here when `bun lint` runs it natively.
+ */
+const RULES_BUN_CANNOT_RUN = [
+  "@typescript-eslint/no-unsafe-class-instance-assignment",
+  "@typescript-eslint/no-unused-destructure-type-properties",
+];
+
+/**
  * SonarJS rules the preset enables, besides `sonarjs/cognitive-complexity`: the ones that found real defects on
  * TuTribu (200,000 lines). The rest of its `recommended` set found nothing there, repeated TypeScript or another
  * rule, or only chose a spelling; under oxlint each one runs as a JS rule and costs time on every file.
@@ -64,9 +73,6 @@ const AWS_CDK_RULE_PREFIX = "aws-";
 const TYPESCRIPT_FILE_GLOBS = ["**/*.{ts,tsx,mts,cts}"];
 
 /** Tool config files, whose job is the top-level side effect of exporting a computed config. */
-/** Tool config files, which build their config at the top level: `next.config.ts`, `.dependency-cruiser.mjs`. */
-const CONFIG_FILE_GLOBS = ["**/*.config.{js,mjs,cjs,ts,mts,cts}", "**/.*.{js,mjs,cjs,ts,mts,cts}"];
-
 
 /** Root TypeScript config of a project. */
 const ROOT_TSCONFIG_FILE = "tsconfig.json";
@@ -316,7 +322,7 @@ function createTypeCheckedConfigs({ tsconfigRootDir, tsconfigFiles, linter }) {
         // `bun lint` runs plugin rules without type information, so there the native rule runs, and `golfo-lint lint`
         // drops the same reports from its output (`src/bun-lint/unnecessary-condition-filter.js`).
         ...(linter === BUN_LINTER
-          ? { "@typescript-eslint/no-unnecessary-condition": "error" }
+          ? { "@typescript-eslint/no-unnecessary-condition": "error", ...turnOffRules(RULES_BUN_CANNOT_RUN) }
           : { "@typescript-eslint/no-unnecessary-condition": "off", "golfo-lint/no-unnecessary-condition": "error" }),
         // Sorting without a compare function orders numbers and objects as strings. Arrays of strings sort by code
         // unit on purpose (stable ids, canonical keys), where `localeCompare` would make the order depend on the locale.
@@ -581,7 +587,6 @@ export function createEslintConfig(options = {}) {
     },
     ...(typeChecked ? [{ ...tseslint.configs.disableTypeChecked, files: JAVASCRIPT_FILE_GLOBS }] : []),
     ...(testFiles.length > 0 ? [{ name: "golfo-lint/tests", ...createTestFilesConfig(testFiles) }] : []),
-    { name: "golfo-lint/config-files", files: CONFIG_FILE_GLOBS, rules: { "unicorn/no-top-level-side-effects": "off" } },
     createDirectiveCommentsConfig(allowDisableComments),
     { name: "golfo-lint/no-formatting", rules: turnOffRules(listFormattingRules(PLUGINS_BY_PREFIX)) },
     { name: "golfo-lint/no-duplicates", rules: turnOffRules(DUPLICATED_RULES) },

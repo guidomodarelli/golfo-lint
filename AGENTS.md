@@ -32,17 +32,17 @@ Every tool runs at an exact version, because a new version of a linter or plugin
 | Tool | Version | Where |
 | --- | --- | --- |
 | actionlint | 1.7.12 (`actionlint-py~=1.7.12.0`) | `ACTIONLINT_PY_REQUIREMENT` in `src/workflows/workflow-tools.js` |
-| zizmor | 1.31.1 | `ZIZMOR_VERSION` in `src/workflows/workflow-tools.js` |
+| zizmor | 1.33.1 | `ZIZMOR_VERSION` in `src/workflows/workflow-tools.js` |
 | gitleaks | 8.30.1 | `GITLEAKS_VERSION` in `src/secrets/gitleaks-tool.js` and `.github/workflows/ci.yml` |
-| react-doctor (optional peer) | 0.9.18 | `REACT_DOCTOR_VERSION` in `src/cli/commands/code-analysis.js` and `devDependencies` |
+| react-doctor (optional peer) | 0.9.23 | `REACT_DOCTOR_VERSION` in `src/cli/commands/code-analysis.js` and `devDependencies` |
 | react-scan (optional peer) | 0.5.7 | `REACT_SCAN_VERSION` in `src/cli/react-scan/install-react-scan.js` and `devDependencies` |
-| pnpm (packed install check) | 12.14.0 | `.github/workflows/ci.yml` |
+| pnpm (packed install check) | 12.30.1 | `.github/workflows/ci.yml` |
 
 - GitHub Actions are pinned to a commit SHA with the tag as a comment (zizmor requires it).
 
 ## Validation
 
-- `npm run ci` runs `golfo-lint lint` (`bun lint --type-aware` plus the filter in `src/bun-lint/`) with the package's own preset (`linter: "bun"`), the typecheck (`bun check`, Bun's type checker; it reports the same errors as `tsc` from TypeScript 7; `.bun-version` is `canary` until Bun 1.4.5 ships `bun lint` in a stable release), the tests and `npm pack --dry-run`. `node bin/golfo-lint.js all` runs every analysis on the package itself. `npm run check:packed-install` installs the packed package with pnpm in a throwaway project and checks that every tool resolves; run it whenever dependencies, `exports` or the way a tool is located change. All three must pass before closing a change.
+- `npm run ci` runs `golfo-lint lint` (`bun lint --type-aware` plus the filter in `src/bun-lint/`) with the package's own preset (`linter: "bun"`), the typecheck (`bun check`, Bun's type checker; it reports the same errors as `tsc` from TypeScript 7; `.bun-version` pins the stable version), the tests and `npm pack --dry-run`. `node bin/golfo-lint.js all` runs every analysis on the package itself. `npm run check:packed-install` installs the packed package with pnpm in a throwaway project and checks that every tool resolves; run it whenever dependencies, `exports` or the way a tool is located change. All three must pass before closing a change.
 - Tests run the real tools (ESLint, Stylelint, jscpd, knip, dependency-cruiser, react-doctor, publint, attw, actionlint, zizmor, gitleaks, sherif) on `test/fixtures`; do not mock them. Tests that need `uvx` or `gitleaks` are skipped when the tool is missing, and CI installs both.
 - Never commit a real or realistic secret, not even in a fixture: tests that need one build it at runtime.
 

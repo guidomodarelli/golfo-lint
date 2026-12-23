@@ -149,7 +149,7 @@ export const architectureCommand = {
  * react-doctor version golfo-lint is tested with. It is an optional peer dependency (it brings Playwright, Sentry and
  * its own TypeScript), so only React projects install it.
  */
-export const REACT_DOCTOR_VERSION = "0.9.18";
+export const REACT_DOCTOR_VERSION = "0.9.23";
 
 /**
  * react-doctor flags for agents: warnings fail, inline suppressions are neutralized, and nothing leaves the
