@@ -4,6 +4,8 @@ Todos los cambios relevantes de `@golfo/lint` se documentan en este archivo, seg
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Added
 
 - Con ESLint, `typescript-eslint` 8.77 suma dos reglas: `no-unsafe-class-instance-assignment` y `no-unused-destructure-type-properties`. Con `linter: "bun"` quedan apagadas, porque `bun lint` todavía no puede correrlas.
