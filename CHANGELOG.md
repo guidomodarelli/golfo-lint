@@ -4,6 +4,26 @@ Todos los cambios relevantes de `@golfo/lint` se documentan en este archivo, seg
 
 ## [Unreleased]
 
+### Added
+
+- Con ESLint, `typescript-eslint` 8.77 suma dos reglas: `no-unsafe-class-instance-assignment` y `no-unused-destructure-type-properties`. Con `linter: "bun"` quedan apagadas, porque `bun lint` todavía no puede correrlas.
+- `golfo-lint styles` reporta selectores obsoletos (`selector-no-deprecated`), que suma la config recomendada de Stylelint 18.
+
+### Changed
+
+- Se actualizan todas las herramientas, entre ellas ESLint 10.17, `eslint-plugin-unicorn` 81, `typescript-eslint` 8.77, Stylelint 18, knip 6.57, jscpd 5.4.4, dependency-cruiser 18.9, zizmor 1.33 y react-doctor 0.9.23. TypeScript sigue en 6.0.3 porque `typescript-eslint` no acepta la 7.
+- `golfo-lint lint` se prueba con Bun 1.5.0 estable y ya no necesita la versión canary.
+- `sonarjs/no-fixed-wait-in-tests` detecta más esperas fijas en tests: un proyecto que pasaba puede empezar a fallar.
+- `golfo-lint duplicates` pide 6 líneas repetidas en vez de 5. jscpd ahora cuenta también los bloques del largo mínimo exacto, así que el resultado es el mismo que antes.
+
+### Removed
+
+- `eslint-plugin-unicorn` saca de su preset `no-top-level-side-effects` y `no-async-promise-finally`, así que el preset ya no las corre.
+
+### Fixed
+
+- `golfo-lint unused` ya no falla si una config, como `drizzle.config.ts`, necesita una variable de entorno que no está definida.
+
 ## [0.4.1] - 2026-12-03
 
 ### Fixed

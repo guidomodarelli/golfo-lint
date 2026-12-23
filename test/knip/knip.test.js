@@ -120,11 +120,11 @@ describe("createKnipConfig", () => {
   });
 
   it("acepta los subcomandos de Bun que knip no conoce, usados en scripts o workflows", () => {
-    const manifest = JSON.stringify({ scripts: { format: "bun fmt", check: "bun lint --type-aware && bun check" } });
+    const manifest = JSON.stringify({ scripts: { format: "bun compile", check: "bun lint --type-aware && bun check" } });
     withProject({ "package.json": manifest }, (projectDirectory) => {
       assert.deepEqual(createKnipConfig({ ignoreBinaries: ["deploy"] }, { projectDirectory }).ignoreBinaries, [
         "lint",
-        "fmt",
+        "compile",
         "deploy",
       ]);
     });
@@ -132,13 +132,13 @@ describe("createKnipConfig", () => {
     withProject({ "package.json": "{}", ".github/workflows/ci.yml": workflow }, (projectDirectory) => {
       assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["lint"]);
     });
-    const action = "runs:\n  using: composite\n  steps:\n    - run: bun fmt --check\n      shell: bash\n";
+    const action = "runs:\n  using: composite\n  steps:\n    - run: bun compile x\n      shell: bash\n";
     withProject({ "package.json": "{}", ".github/actions/setup/action.yml": action }, (projectDirectory) => {
-      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["fmt"]);
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["compile"]);
     });
-    const quotedWorkflow = "jobs:\n  lint:\n    steps:\n      - run: \"bun lint\"\n      - run: 'bun fmt'\n";
+    const quotedWorkflow = "jobs:\n  lint:\n    steps:\n      - run: \"bun lint\"\n      - run: 'bun compile'\n";
     withProject({ "package.json": "{}", ".github/workflows/ci.yml": quotedWorkflow }, (projectDirectory) => {
-      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["lint", "fmt"]);
+      assert.deepEqual(createKnipConfig({}, { projectDirectory }).ignoreBinaries, ["lint", "compile"]);
     });
   });
 

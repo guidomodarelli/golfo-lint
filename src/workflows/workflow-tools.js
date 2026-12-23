@@ -13,7 +13,7 @@
 const ACTIONLINT_PY_REQUIREMENT = "actionlint-py~=1.7.12.0";
 
 /** zizmor version run through `uvx`. */
-const ZIZMOR_VERSION = "1.31.1";
+const ZIZMOR_VERSION = "1.33.1";
 
 /** Folder that holds the GitHub Actions workflows. */
 export const WORKFLOWS_DIRECTORY = ".github/workflows";

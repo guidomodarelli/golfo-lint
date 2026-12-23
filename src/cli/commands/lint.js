@@ -142,7 +142,7 @@ export const lintCommand = {
       const exitCode = await runExternalTool(context, {
         name: "bun lint",
         candidates: [{ command: "bun", prefixArguments: [] }],
-        installHint: "Instalá Bun (https://bun.com): `bun lint` está en Bun canary (`bun upgrade --canary`) hasta 1.4.5.",
+        installHint: "Instalá Bun (https://bun.com): golfo-lint se prueba con Bun 1.5.0.",
         arguments: [
           ...BUN_LINT_ARGUMENTS,
           ...configArguments(context.toolArguments, context.cwd),

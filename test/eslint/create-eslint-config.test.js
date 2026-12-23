@@ -36,14 +36,26 @@ async function lintSnippet(code) {
 }
 
 /**
+ * Calculates the config of a file, which ESLint leaves undefined for an ignored one.
+ * @param {ESLint} linter - Linter with the preset.
+ * @param {string} filePath - File to lint.
+ * @returns {Promise<ESLint.CalculatedConfig>} Its config.
+ */
+async function calculateConfig(linter, filePath) {
+  const config = await linter.calculateConfigForFile(filePath);
+  assert.ok(config, `ESLint ignora ${filePath}`);
+  return config;
+}
+
+/**
  * Lists the rules a file ends up with, with their metadata.
  * @param {import("../../src/eslint/index.js").EslintConfigOptions} options - Preset options.
  * @param {string} fileName - File of the typed fixture.
  * @returns {Promise<{ ruleName: string; type: string | undefined; severity: unknown }[]>} Enabled rules.
  */
 async function listEnabledRules(options, fileName) {
-  const config = await createLinter(options).calculateConfigForFile(path.join(TYPED_FIXTURE_DIRECTORY, fileName));
-  return Object.entries(config.rules)
+  const config = await calculateConfig(createLinter(options), path.join(TYPED_FIXTURE_DIRECTORY, fileName));
+  return Object.entries(config.rules ?? {})
     .filter(([, entry]) => (Array.isArray(entry) ? entry[0] : entry) !== 0)
     .map(([ruleName, entry]) => {
       const separatorIndex = ruleName.lastIndexOf("/");
@@ -200,8 +212,9 @@ describe("createEslintConfig", () => {
         overrideConfigFile: true,
         overrideConfig: createEslintConfig({ tsconfigRootDir: projectDirectory, ...options }),
       });
-      const config = await linter.calculateConfigForFile(path.join(projectDirectory, "total.test.ts"));
-      return config.languageOptions.parserOptions.project;
+      const { languageOptions } = await calculateConfig(linter, path.join(projectDirectory, "total.test.ts"));
+      const { project } = /** @type {{ project?: string[] }} */ (languageOptions["parserOptions"]);
+      return project;
     };
     assert.deepEqual(await parserProjectFor({}), ["tsconfig.json", "tsconfig.test.json"]);
     assert.equal(await parserProjectFor({ tsconfigFiles: [] }), undefined);
@@ -294,7 +307,8 @@ describe("createEslintConfig", () => {
   });
 
   it("con React apaga las reglas que reportan código correcto y deja tabIndex en una región", async () => {
-    const config = await createLinter({ typeChecked: false, react: true }).calculateConfigForFile(
+    const config = await calculateConfig(
+      createLinter({ typeChecked: false, react: true }),
       path.join(TYPED_FIXTURE_DIRECTORY, "component.jsx"),
     );
     for (const ruleName of [
@@ -305,16 +319,11 @@ describe("createEslintConfig", () => {
     ]) {
       assert.equal(config.rules?.[ruleName]?.[0], 0, ruleName);
     }
-    assert.deepEqual(config.rules?.["jsx-a11y-x/no-noninteractive-tabindex"]?.[1]?.roles, ["tabpanel", "region"]);
+    const [, tabindexOptions] = config.rules?.["jsx-a11y-x/no-noninteractive-tabindex"] ?? [];
+    assert.deepEqual(/** @type {{ roles?: string[] }} */ (tabindexOptions).roles, ["tabpanel", "region"]);
     assert.equal(config.rules?.["react-you-might-not-need-an-effect/no-derived-state"]?.[0], 2);
   });
 
-  it("trata los configs con punto como archivos de config", async () => {
-    const config = await createLinter({ typeChecked: false }).calculateConfigForFile(
-      path.join(TYPED_FIXTURE_DIRECTORY, ".dependency-cruiser.mjs"),
-    );
-    assert.equal(config.rules?.["unicorn/no-top-level-side-effects"]?.[0], 0);
-  });
 
   it("no confunde un comentario que menciona eslint con una directiva", async () => {
     for (const snippet of [

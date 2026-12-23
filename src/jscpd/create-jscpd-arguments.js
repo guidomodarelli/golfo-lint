@@ -5,8 +5,8 @@ import { IGNORED_PATH_GLOBS, TEST_FILE_GLOBS } from "../shared/thresholds.js";
 /** Fewest tokens a repeated block needs to count as a clone: below this, repetition is idiomatic code. */
 const MIN_CLONE_TOKENS = 50;
 
-/** Fewest lines a repeated block needs to count as a clone. */
-const MIN_CLONE_LINES = 5;
+/** Fewest lines a repeated block needs to count as a clone. Five-line blocks are mostly short markup and styles. */
+const MIN_CLONE_LINES = 6;
 
 /**
  * Highest share of duplicated lines, in percent, before jscpd fails. Above it jscpd exits with 1; below it the

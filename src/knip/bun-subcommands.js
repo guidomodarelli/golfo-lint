@@ -6,10 +6,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /**
- * Subcommands of the `bun` CLI (from `bun --help`, Bun 1.4) that knip 6 leaves out of its list of Bun commands:
+ * Subcommands of the `bun` CLI (from `bun --help`, Bun 1.5) that knip 6 leaves out of its list of Bun commands:
  * knip reads `bun lint` as the `lint` executable and reports it as an unlisted binary.
  */
-const BUN_SUBCOMMANDS_UNKNOWN_TO_KNIP = ["lint", "fmt", "compile", "a"];
+const BUN_SUBCOMMANDS_UNKNOWN_TO_KNIP = ["lint", "compile", "a"];
 
 /** Folder of the GitHub Actions workflows, whose `run` steps knip also reads. */
 const WORKFLOWS_FOLDER = ".github/workflows";
